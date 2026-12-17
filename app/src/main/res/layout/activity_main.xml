@@ -136,22 +136,31 @@
             android:orientation="vertical">
 
             <EditText
+                android:id="@+id/etCui"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="1. CUI (13 números)"
+                android:importantForAutofill="no"
+                android:inputType="phone"
+                android:maxLength="17"
+                android:textSize="17sp" />
+
+            <EditText
                 android:id="@+id/etNombre"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="Nombre completo"
+                android:hint="2. Nombres"
                 android:importantForAutofill="no"
                 android:inputType="textPersonName|textCapWords"
                 android:textSize="17sp" />
 
             <EditText
-                android:id="@+id/etCui"
+                android:id="@+id/etApellidos"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="CUI (13 números)"
+                android:hint="3. Apellidos"
                 android:importantForAutofill="no"
-                android:inputType="phone"
-                android:maxLength="17"
+                android:inputType="textPersonName|textCapWords"
                 android:textSize="17sp" />
         </LinearLayout>
 
