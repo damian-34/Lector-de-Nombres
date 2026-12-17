@@ -65,7 +65,7 @@ public class MainActivity extends AppCompatActivity {
 
     private PreviewView preview;
     private TextView tvGuia, tvEstado, tvActividad;
-    private EditText etNombre, etApellidos, etCui;
+    private EditText etNombre, etCui;
     private View filaDpi;
     private Button btnModoDpi, btnModoHoja, btnAccion, btnLista;
 
@@ -82,8 +82,6 @@ public class MainActivity extends AppCompatActivity {
     private boolean llenandoSolo = false;
     private boolean editadoAMano = false;
     private boolean cuiEditadoAMano = false;
-    private boolean apellidosEditadoAMano = false;
-    private String apellidosAnterior = null;
     private String candidatoAnterior = null, cuiAnterior = null;
     private List<String[]> ultimasPersonasHoja = new ArrayList<>();
 
@@ -105,7 +103,6 @@ public class MainActivity extends AppCompatActivity {
         tvEstado = findViewById(R.id.tvEstado);
         tvActividad = findViewById(R.id.tvActividad);
         etNombre = findViewById(R.id.etNombre);
-        etApellidos = findViewById(R.id.etApellidos);
         etCui = findViewById(R.id.etCui);
         filaDpi = findViewById(R.id.filaDpi);
         btnModoDpi = findViewById(R.id.btnModoDpi);
@@ -131,13 +128,6 @@ public class MainActivity extends AppCompatActivity {
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void afterTextChanged(Editable s) {
                 if (!llenandoSolo) editadoAMano = s.length() > 0;
-            }
-        });
-        etApellidos.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void afterTextChanged(Editable s) {
-                if (!llenandoSolo) apellidosEditadoAMano = s.length() > 0;
             }
         });
         etCui.addTextChangedListener(new TextWatcher() {
@@ -233,7 +223,7 @@ public class MainActivity extends AppCompatActivity {
         InputImage input = InputImage.fromBitmap(bmp, rotacion);
         recognizer.process(input)
                 .addOnSuccessListener(text -> {
-                    if (!pausado) mostrarLecturaEnVivo(lineas(text));
+                    if (!pausado) mostrarLecturaEnVivo(lineas(text), conPosicion(text));
                 })
                 .addOnCompleteListener(t -> ocupado = false);
     }
@@ -246,27 +236,29 @@ public class MainActivity extends AppCompatActivity {
         return out;
     }
 
-    private void mostrarLecturaEnVivo(List<String> lineas) {
+    /** Líneas con su posición y tamaño, para distinguir los nombres (letra grande) de las etiquetas (letra pequeña). */
+    private static List<NameParser.Linea> conPosicion(Text text) {
+        List<NameParser.Linea> out = new ArrayList<>();
+        for (Text.TextBlock b : text.getTextBlocks()) {
+            for (Text.Line l : b.getLines()) {
+                android.graphics.Rect r = l.getBoundingBox();
+                if (r != null) out.add(new NameParser.Linea(l.getText(), r.left, r.top, r.height()));
+            }
+        }
+        return out;
+    }
+
+    private void mostrarLecturaEnVivo(List<String> lineas, List<NameParser.Linea> pos) {
         if (modo == MODO_DPI) {
-            String[] partes = NameParser.partesDpi(lineas);
-            String nombre = partes[0], apellidos = partes[1];
+            String nombre = NameParser.nombreDpi(pos);
             String cui = NameParser.findCui(lineas);
-            // Cada dato se escribe en cuanto se lee; si después sale otro igual dos veces seguidas, se actualiza.
+            // El nombre solo se toma de las letras grandes del DPI (nombres y apellidos), nunca de las etiquetas.
             if (nombre != null && !editadoAMano) {
                 String actual = etNombre.getText().toString();
-                if (!nombre.equals(actual) && (actual.isEmpty() || nombre.equals(candidatoAnterior)
-                        || nombre.toLowerCase().startsWith(actual.toLowerCase() + " "))) {
+                if (!nombre.equals(actual) && (actual.isEmpty() || nombre.equals(candidatoAnterior))) {
                     llenarNombre(nombre);
                 }
             }
-            if (apellidos != null && !apellidosEditadoAMano) {
-                String actual = etApellidos.getText().toString();
-                if (!apellidos.equals(actual) && (actual.isEmpty() || apellidos.equals(apellidosAnterior)
-                        || apellidos.toLowerCase().startsWith(actual.toLowerCase() + " "))) {
-                    llenarApellidos(apellidos);
-                }
-            }
-            apellidosAnterior = apellidos;
             candidatoAnterior = nombre;
             if (cui != null && cui.equals(cuiAnterior) && !cuiEditadoAMano
                     && !NameParser.formatCui(cui).equals(etCui.getText().toString())) {
@@ -283,19 +275,19 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void actualizarEstadoDpi() {
-        boolean hayNombre = etNombre.length() > 0 && etApellidos.length() > 0;
+        boolean hayNombre = etNombre.length() > 0;
         String cui = etCui.getText().toString();
         boolean hayCui = cui.replaceAll("\\D", "").length() == 13;
         if (hayNombre && hayCui) {
             tvEstado.setText(NameParser.cuiValido(cui)
-                    ? "✓ CUI, nombres y apellidos leídos. Revísalos y toca Guardar."
+                    ? "✓ Nombre y CUI leídos. Revísalos y toca Guardar."
                     : "⚠ Revisa el CUI: un número parece mal leído.");
-        } else if (hayCui) {
-            tvEstado.setText(etNombre.length() == 0 ? "✓ CUI leído. Buscando los nombres…" : "✓ CUI y nombres leídos. Buscando los apellidos…");
         } else if (hayNombre) {
-            tvEstado.setText("✓ Nombres y apellidos leídos. Buscando el CUI…");
+            tvEstado.setText("✓ Nombre leído. Buscando el CUI…");
+        } else if (hayCui) {
+            tvEstado.setText("✓ CUI leído. Buscando el nombre…");
         } else {
-            tvEstado.setText("Buscando CUI, nombres y apellidos…");
+            tvEstado.setText("Buscando nombre y CUI…");
         }
     }
 
@@ -311,10 +303,9 @@ public class MainActivity extends AppCompatActivity {
         btnModoHoja.setTextColor(m == MODO_HOJA ? 0xFFFFFFFF : 0xFF1E2B22);
         candidatoAnterior = null;
         cuiAnterior = null;
-        apellidosAnterior = null;
         if (m == MODO_DPI) {
             tvGuia.setText("Pon el frente del DPI dentro del cuadro, con buena luz.");
-            tvEstado.setText("Buscando CUI, nombres y apellidos…");
+            tvEstado.setText("Buscando nombre y CUI…");
             filaDpi.setVisibility(View.VISIBLE);
             btnAccion.setText("Guardar");
         } else {
@@ -330,16 +321,10 @@ public class MainActivity extends AppCompatActivity {
             capturarHoja();
             return;
         }
-        final String nombres = etNombre.getText().toString().trim().replaceAll("\\s+", " ");
-        final String apellidos = etApellidos.getText().toString().trim().replaceAll("\\s+", " ");
-        final String nombre = (nombres + " " + apellidos).trim();
+        final String nombre = etNombre.getText().toString().trim().replaceAll("\\s+", " ");
         final String cui = etCui.getText().toString().replaceAll("\\D", "");
-        if (nombres.length() < 2) {
-            Toast.makeText(this, "Faltan los nombres", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if (apellidos.length() < 2) {
-            Toast.makeText(this, "Faltan los apellidos", Toast.LENGTH_SHORT).show();
+        if (nombre.length() < 3) {
+            Toast.makeText(this, "Falta el nombre", Toast.LENGTH_SHORT).show();
             return;
         }
         if (cui.isEmpty()) {
@@ -362,11 +347,9 @@ public class MainActivity extends AppCompatActivity {
     private void guardarDpi(String nombre, String cui) {
         guardarPersonas(java.util.Collections.singletonList(new String[]{nombre, cui}), "DPI");
         llenarNombre("");
-        llenarApellidos("");
         llenarCui("");
         candidatoAnterior = null;
         cuiAnterior = null;
-        apellidosAnterior = null;
     }
 
     /** Toma una foto de mejor calidad para leer la hoja completa. */
@@ -422,12 +405,10 @@ public class MainActivity extends AppCompatActivity {
                     List<String> l = lineas(text);
                     if (modo == MODO_DPI) {
                         pausado = false;
-                        String[] p = NameParser.partesDpi(l);
-                        String n = p[0], ap = p[1];
+                        String n = NameParser.nombreDpi(conPosicion(text));
                         String c = NameParser.findCui(l);
-                        if (n != null || ap != null || c != null) {
+                        if (n != null || c != null) {
                             if (n != null) { llenarNombre(n); editadoAMano = true; }
-                            if (ap != null) { llenarApellidos(ap); apellidosEditadoAMano = true; }
                             if (c != null) { llenarCui(c); cuiEditadoAMano = true; }
                             actualizarEstadoDpi();
                         } else {
@@ -477,13 +458,6 @@ public class MainActivity extends AppCompatActivity {
         etNombre.setSelection(n.length());
         llenandoSolo = false;
         editadoAMano = false;
-    }
-
-    private void llenarApellidos(String a) {
-        llenandoSolo = true;
-        etApellidos.setText(a);
-        llenandoSolo = false;
-        apellidosEditadoAMano = false;
     }
 
     private void llenarCui(String c) {
