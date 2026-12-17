@@ -34,7 +34,8 @@ public final class NameParser {
             "GTM", "GUATEMALTECO", "GUATEMALTECA", "MASCULINO", "FEMENINO", "VECINDAD",
             "ESTADO", "CIVIL", "SOLTERO", "SOLTERA", "CASADO", "CASADA", "TOTAL", "FECHA:",
             "NAMES", "SURNAMES", "GIVEN", "NATIONALITY", "SEX", "DATE", "BIRTH", "PLACE",
-            "EXPIRY", "ISSUE", "SIGNATURE", "PERSONA", "REGISTRO", "NACIONAL", "LAS", "PERSONAS"
+            "EXPIRY", "ISSUE", "SIGNATURE", "PERSONA", "REGISTRO", "NACIONAL", "LAS", "PERSONAS",
+            "PRIMER", "SEGUNDO", "MUNICIPALIDAD"
     };
 
     private static final Set<String> ETIQ_NOMBRE = new HashSet<>(Arrays.asList(
@@ -44,7 +45,8 @@ public final class NameParser {
 
     /** Busca el nombre completo (nombres + apellidos) en el texto leído de un DPI. Devuelve null si no lo encuentra. */
     public static String fromDpi(List<String> lines) {
-        String nombres = null, apellidos = null, casada = null;
+        String nombres = null, apellidos = null, segundo = null, casada = null;
+        int idxNombres = -1;
         boolean hayEtiquetas = false;
         // Las etiquetas pueden salir juntas ("NOMBRE", "APELLIDO") y los valores después,
         // así que se guardan en fila y cada valor se asigna a la primera etiqueta pendiente.
@@ -58,25 +60,46 @@ public final class NameParser {
                 ultimaEtiqueta = i;
                 String v = cleanValue(quitarEtiqueta(raw, tipo));
                 if (v != null) {
-                    if (tipo == 'N' && nombres == null) nombres = v;
+                    if (tipo == 'N' && nombres == null) { nombres = v; idxNombres = i; }
                     else if (tipo == 'A' && apellidos == null) apellidos = v;
+                    else if (tipo == 'S' && segundo == null) segundo = v;
                     else if (tipo == 'C' && casada == null) casada = v;
-                } else {
+                } else if (pendientes.isEmpty() || pendientes.peekLast() != tipo) {
+                    // "Nombre" y "Name" en líneas separadas cuentan como una sola etiqueta
                     pendientes.addLast(tipo);
                 }
                 continue;
             }
             if (pendientes.isEmpty()) continue;
-            if (i - ultimaEtiqueta > 4) { pendientes.clear(); continue; }
+            if (i - ultimaEtiqueta > 5) { pendientes.clear(); continue; }
             String v = cleanValue(raw);
             if (v == null) continue;
             char t = pendientes.pollFirst();
-            if (t == 'N' && nombres == null) nombres = v;
+            if (t == 'N' && nombres == null) { nombres = v; idxNombres = i; }
             else if (t == 'A' && apellidos == null) apellidos = v;
+            else if (t == 'S' && segundo == null) segundo = v;
             else if (t == 'C' && casada == null) casada = v;
+        }
+        if (apellidos == null && segundo != null) { apellidos = segundo; segundo = null; }
+        // Si encontró los nombres pero no el apellido, busca la línea en MAYÚSCULAS más cercana a los nombres
+        if (nombres != null && apellidos == null && idxNombres >= 0) {
+            int[] orden = {1, 2, 3, 4, -1, -2, -3, -4};
+            for (int d : orden) {
+                int j = idxNombres + d;
+                if (j < 0 || j >= lines.size()) continue;
+                String raw = lines.get(j);
+                if (tipoEtiqueta(raw) != 0) continue;
+                String v = pareceValorEnMayusculas(raw);
+                if (v == null || v.equalsIgnoreCase(nombres)) continue;
+                apellidos = v;
+                break;
+            }
         }
         if (nombres != null && apellidos != null) {
             String completo = nombres + " " + apellidos;
+            if (segundo != null && !apellidos.toUpperCase(Locale.ROOT).contains(segundo.toUpperCase(Locale.ROOT))) {
+                completo += " " + segundo;
+            }
             if (casada != null) {
                 String c = casada.replaceFirst("(?i)^de\\s+", "");
                 completo += " de " + c;
@@ -103,10 +126,8 @@ public final class NameParser {
         if (!hayEtiquetas) {
             List<String> cand = new ArrayList<>();
             for (String raw : lines) {
-                String v = cleanValue(raw);
-                if (v == null || v.length() < 3) continue;
-                if (!v.equals(v.toUpperCase(Locale.forLanguageTag("es")))) continue;
-                if (v.split(" ").length > 4) continue;
+                String v = pareceValorEnMayusculas(raw);
+                if (v == null) continue;
                 cand.add(v);
                 if (cand.size() == 2) break;
             }
@@ -115,16 +136,36 @@ public final class NameParser {
         return null;
     }
 
-    /** 'N' = etiqueta de nombres, 'A' = apellidos, 'C' = apellido de casada, 0 = no es etiqueta. */
+    /** Línea en MAYÚSCULAS de 1 a 4 palabras que puede ser un nombre o apellido del DPI. */
+    static String pareceValorEnMayusculas(String raw) {
+        String v = cleanValue(raw);
+        if (v == null || v.length() < 3) return null;
+        if (!v.equals(v.toUpperCase(Locale.forLanguageTag("es")))) return null;
+        if (v.split(" ").length > 4) return null;
+        return v;
+    }
+
+    /** 'N' = nombres, 'A' = apellido(s) o primer apellido, 'S' = segundo apellido, 'C' = apellido de casada, 0 = no es etiqueta. */
     static char tipoEtiqueta(String raw) {
         String u = sinTildes(raw).toUpperCase(Locale.ROOT).replace("(S)", "S");
-        String primera = null;
-        for (String w : u.split("[^A-Z]+")) {
-            if (!w.isEmpty()) { primera = w; break; }
+        List<String> palabras = new ArrayList<>();
+        for (String w : u.split("[^A-Z0-9]+")) if (!w.isEmpty()) palabras.add(w);
+        if (palabras.isEmpty()) return 0;
+        // La etiqueta puede venir después de "PRIMER", "SEGUNDO", "1ER"...
+        for (int k = 0; k < Math.min(3, palabras.size()); k++) {
+            String w = palabras.get(k);
+            if (ETIQ_NOMBRE.contains(w)) return k == 0 ? 'N' : 0;
+            if (ETIQ_APELLIDO.contains(w)) {
+                if (u.contains("CASAD")) return 'C';
+                if (u.contains("SEGUNDO") || u.matches(".*\\b2\\s*(DO|O)?\\b.*")) return 'S';
+                // Solo cuenta si lo de antes son palabras de orden ("PRIMER")
+                for (int q = 0; q < k; q++) {
+                    String p = palabras.get(q);
+                    if (!(p.equals("PRIMER") || p.equals("PRIMERO") || p.equals("1ER") || p.equals("1") || p.equals("1RO"))) return 0;
+                }
+                return 'A';
+            }
         }
-        if (primera == null) return 0;
-        if (ETIQ_NOMBRE.contains(primera)) return 'N';
-        if (ETIQ_APELLIDO.contains(primera)) return u.contains("CASAD") ? 'C' : 'A';
         return 0;
     }
 
@@ -135,6 +176,7 @@ public final class NameParser {
         while (k < partes.length) {
             String p = sinTildes(partes[k]).toUpperCase(Locale.ROOT).replace("(S)", "S").replaceAll("[^A-Z]", "");
             boolean esEtiqueta = p.isEmpty() || ETIQ_NOMBRE.contains(p) || ETIQ_APELLIDO.contains(p)
+                    || p.equals("PRIMER") || p.equals("PRIMERO") || p.equals("SEGUNDO") || p.equals("ER") || p.equals("DO")
                     || (tipo == 'C' && (p.equals("DE") || p.startsWith("CASAD")));
             if (!esEtiqueta) break;
             k++;
