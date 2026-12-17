@@ -244,7 +244,8 @@ public class MainActivity extends AppCompatActivity {
             // El CUI se acepta cuando sale igual en dos lecturas seguidas.
             if (nombre != null && !editadoAMano) {
                 String actual = etNombre.getText().toString();
-                if (!nombre.equals(actual) && (actual.isEmpty() || nombre.equals(candidatoAnterior))) {
+                if (!nombre.equals(actual) && (actual.isEmpty() || nombre.equals(candidatoAnterior)
+                        || nombre.toLowerCase().startsWith(actual.toLowerCase() + " "))) {
                     llenarNombre(nombre);
                 }
             }
