@@ -1,0 +1,8 @@
+<resources>
+    <!--
+      Enlace del Apps Script del Google Sheet (termina en /exec).
+      Pégalo entre las etiquetas y vuelve a construir el APK.
+      Así la app ya viene conectada y nadie tiene que configurarla.
+    -->
+    <string name="url_doc" translatable="false">https://script.google.com/macros/s/AKfycbzmrRZfCKQvnIQMefG8V1QPbEpPk7gqPhOodaLiSqQtB5vrczTB4F-mFToZFiJObp_N/exec</string>
+</resources>

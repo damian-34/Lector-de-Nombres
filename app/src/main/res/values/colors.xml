@@ -1,0 +1,8 @@
+<resources>
+    <color name="verde">#2E7D4F</color>
+    <color name="verde_oscuro">#1F5C39</color>
+    <color name="gris">#E3E8E4</color>
+    <color name="fondo">#F6F8F6</color>
+    <color name="texto">#1E2B22</color>
+    <color name="icono_fondo">#2E7D4F</color>
+</resources>

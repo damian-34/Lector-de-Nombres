@@ -1,0 +1,19 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- tarjeta -->
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M32,38h44a4,4 0,0 1,4 4v26a4,4 0,0 1,-4 4h-44a4,4 0,0 1,-4 -4v-26a4,4 0,0 1,4 -4z"/>
+    <!-- persona -->
+    <path android:fillColor="#2E7D4F"
+        android:pathData="M42,50m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0"/>
+    <path android:fillColor="#2E7D4F"
+        android:pathData="M34,65c0,-5 3.5,-8 8,-8s8,3 8,8z"/>
+    <!-- lineas de texto -->
+    <path android:fillColor="#9CC9AE" android:pathData="M55,47h18v3h-18z"/>
+    <path android:fillColor="#9CC9AE" android:pathData="M55,54h14v3h-14z"/>
+    <path android:fillColor="#9CC9AE" android:pathData="M55,61h16v3h-16z"/>
+    <!-- esquinas de escaneo -->
+    <path android:fillColor="#00000000" android:strokeColor="#F2C14E" android:strokeWidth="3"
+        android:pathData="M24,40v-8h8 M76,32h8v8 M84,70v8h-8 M32,78h-8v-8"/>
+</vector>
