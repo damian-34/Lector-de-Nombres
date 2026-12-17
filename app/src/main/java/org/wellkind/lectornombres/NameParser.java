@@ -1,10 +1,14 @@
 package org.wellkind.lectornombres;
 
 import java.text.Normalizer;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -16,10 +20,6 @@ public final class NameParser {
 
     private NameParser() {}
 
-    private static final Pattern LABEL_NOMBRE =
-            Pattern.compile("^\\s*(NOMBRES?|NAMES?|NOMBRE\\s*/\\s*NAME)\\b[\\s:/.\\-]*(.*)$", Pattern.CASE_INSENSITIVE);
-    private static final Pattern LABEL_APELLIDO =
-            Pattern.compile("^\\s*(APELLIDOS?|SURNAMES?|APELLIDO\\s*/\\s*SURNAME)\\b[\\s:/.\\-]*(.*)$", Pattern.CASE_INSENSITIVE);
     // Línea de la zona MRZ con el nombre: APELLIDO1<APELLIDO2<<NOMBRE1<NOMBRE2<<<<
     private static final Pattern MRZ_NAME =
             Pattern.compile("^([A-Z]+(?:<[A-Z]+)*)<<([A-Z]+(?:<[A-Z]+)*)<*$");
@@ -32,24 +32,56 @@ public final class NameParser {
             "CUI", "DPI", "FIRMA", "COMUNIDAD", "MUNICIPIO", "DEPARTAMENTO", "LISTADO",
             "LISTA", "TELEFONO", "ASISTENCIA", "PARTICIPANTES", "BENEFICIARIOS", "NO.",
             "GTM", "GUATEMALTECO", "GUATEMALTECA", "MASCULINO", "FEMENINO", "VECINDAD",
-            "ESTADO", "CIVIL", "SOLTERO", "SOLTERA", "CASADO", "CASADA", "TOTAL", "FECHA:"
+            "ESTADO", "CIVIL", "SOLTERO", "SOLTERA", "CASADO", "CASADA", "TOTAL", "FECHA:",
+            "NAMES", "SURNAMES", "GIVEN", "NATIONALITY", "SEX", "DATE", "BIRTH", "PLACE",
+            "EXPIRY", "ISSUE", "SIGNATURE", "PERSONA", "REGISTRO", "NACIONAL", "LAS", "PERSONAS"
     };
+
+    private static final Set<String> ETIQ_NOMBRE = new HashSet<>(Arrays.asList(
+            "NOMBRE", "NOMBRES", "NAME", "NAMES", "GIVEN"));
+    private static final Set<String> ETIQ_APELLIDO = new HashSet<>(Arrays.asList(
+            "APELLIDO", "APELLIDOS", "SURNAME", "SURNAMES"));
 
     /** Busca el nombre completo (nombres + apellidos) en el texto leído de un DPI. Devuelve null si no lo encuentra. */
     public static String fromDpi(List<String> lines) {
-        String nombres = null, apellidos = null;
+        String nombres = null, apellidos = null, casada = null;
+        boolean hayEtiquetas = false;
+        // Las etiquetas pueden salir juntas ("NOMBRE", "APELLIDO") y los valores después,
+        // así que se guardan en fila y cada valor se asigna a la primera etiqueta pendiente.
+        ArrayDeque<Character> pendientes = new ArrayDeque<>();
+        int ultimaEtiqueta = -10;
         for (int i = 0; i < lines.size(); i++) {
-            String l = lines.get(i).trim();
-            Matcher mn = LABEL_NOMBRE.matcher(l);
-            Matcher ma = LABEL_APELLIDO.matcher(l);
-            if (nombres == null && mn.matches()) {
-                nombres = valueAfterLabel(mn.group(2), lines, i);
-            } else if (apellidos == null && ma.matches()) {
-                apellidos = valueAfterLabel(ma.group(2), lines, i);
+            String raw = lines.get(i);
+            char tipo = tipoEtiqueta(raw);
+            if (tipo != 0) {
+                hayEtiquetas = true;
+                ultimaEtiqueta = i;
+                String v = cleanValue(quitarEtiqueta(raw, tipo));
+                if (v != null) {
+                    if (tipo == 'N' && nombres == null) nombres = v;
+                    else if (tipo == 'A' && apellidos == null) apellidos = v;
+                    else if (tipo == 'C' && casada == null) casada = v;
+                } else {
+                    pendientes.addLast(tipo);
+                }
+                continue;
             }
+            if (pendientes.isEmpty()) continue;
+            if (i - ultimaEtiqueta > 4) { pendientes.clear(); continue; }
+            String v = cleanValue(raw);
+            if (v == null) continue;
+            char t = pendientes.pollFirst();
+            if (t == 'N' && nombres == null) nombres = v;
+            else if (t == 'A' && apellidos == null) apellidos = v;
+            else if (t == 'C' && casada == null) casada = v;
         }
         if (nombres != null && apellidos != null) {
-            return titleCase(nombres + " " + apellidos);
+            String completo = nombres + " " + apellidos;
+            if (casada != null) {
+                String c = casada.replaceFirst("(?i)^de\\s+", "");
+                completo += " de " + c;
+            }
+            return titleCase(completo);
         }
         // Reverso del DPI: zona MRZ (sin tildes)
         for (String raw : lines) {
@@ -66,25 +98,62 @@ public final class NameParser {
             }
         }
         if (nombres != null) return titleCase(nombres);
-        return null;
-    }
-
-    private static String valueAfterLabel(String sameLine, List<String> lines, int i) {
-        String v = cleanValue(sameLine);
-        if (v != null) return v;
-        for (int j = i + 1; j < Math.min(lines.size(), i + 3); j++) {
-            String next = lines.get(j).trim();
-            if (LABEL_NOMBRE.matcher(next).matches() || LABEL_APELLIDO.matcher(next).matches()) return null;
-            v = cleanValue(next);
-            if (v != null) return v;
+        if (apellidos != null) return null;
+        // Sin etiquetas legibles: toma las dos primeras líneas en MAYÚSCULAS que parecen nombre
+        if (!hayEtiquetas) {
+            List<String> cand = new ArrayList<>();
+            for (String raw : lines) {
+                String v = cleanValue(raw);
+                if (v == null || v.length() < 3) continue;
+                if (!v.equals(v.toUpperCase(Locale.forLanguageTag("es")))) continue;
+                if (v.split(" ").length > 4) continue;
+                cand.add(v);
+                if (cand.size() == 2) break;
+            }
+            if (cand.size() == 2) return titleCase(cand.get(0) + " " + cand.get(1));
         }
         return null;
     }
 
-    /** Valor de un campo del DPI: puede ser una sola palabra ("DAMIÁN"). */
+    /** 'N' = etiqueta de nombres, 'A' = apellidos, 'C' = apellido de casada, 0 = no es etiqueta. */
+    static char tipoEtiqueta(String raw) {
+        String u = sinTildes(raw).toUpperCase(Locale.ROOT).replace("(S)", "S");
+        String primera = null;
+        for (String w : u.split("[^A-Z]+")) {
+            if (!w.isEmpty()) { primera = w; break; }
+        }
+        if (primera == null) return 0;
+        if (ETIQ_NOMBRE.contains(primera)) return 'N';
+        if (ETIQ_APELLIDO.contains(primera)) return u.contains("CASAD") ? 'C' : 'A';
+        return 0;
+    }
+
+    /** Quita la etiqueta del inicio de la línea y deja lo que viene después (si hay). */
+    static String quitarEtiqueta(String raw, char tipo) {
+        String[] partes = raw.trim().split("[\\s/:.,\\-]+");
+        int k = 0;
+        while (k < partes.length) {
+            String p = sinTildes(partes[k]).toUpperCase(Locale.ROOT).replace("(S)", "S").replaceAll("[^A-Z]", "");
+            boolean esEtiqueta = p.isEmpty() || ETIQ_NOMBRE.contains(p) || ETIQ_APELLIDO.contains(p)
+                    || (tipo == 'C' && (p.equals("DE") || p.startsWith("CASAD")));
+            if (!esEtiqueta) break;
+            k++;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int j = k; j < partes.length; j++) {
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(partes[j]);
+        }
+        return sb.toString();
+    }
+
+    /** Valor de un campo del DPI: puede ser una sola palabra ("DAMIÁN"). Tolera marcas sueltas de la cámara. */
     static String cleanValue(String s) {
         if (s == null) return null;
-        String t = s.replaceAll("\\s+", " ").trim();
+        String t = s.replaceAll("[|_*•·\"]", " ")
+                .replaceAll("^[^\\p{L}]+", "")
+                .replaceAll("[^\\p{L}]+$", "")
+                .replaceAll("\\s+", " ").trim();
         if (t.length() < 2 || t.length() > 60) return null;
         if (!t.matches("[\\p{L}' ]+")) return null;
         for (String w : t.split(" ")) {
