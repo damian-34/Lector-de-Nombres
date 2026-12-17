@@ -240,10 +240,13 @@ public class MainActivity extends AppCompatActivity {
         if (modo == MODO_DPI) {
             String nombre = NameParser.fromDpi(lineas);
             String cui = NameParser.findCui(lineas);
-            // Cada dato se acepta cuando sale igual en dos lecturas seguidas
-            if (nombre != null && nombre.equals(candidatoAnterior) && !editadoAMano
-                    && !nombre.equals(etNombre.getText().toString())) {
-                llenarNombre(nombre);
+            // El nombre se escribe en cuanto se lee; si luego sale otro igual dos veces seguidas, se actualiza.
+            // El CUI se acepta cuando sale igual en dos lecturas seguidas.
+            if (nombre != null && !editadoAMano) {
+                String actual = etNombre.getText().toString();
+                if (!nombre.equals(actual) && (actual.isEmpty() || nombre.equals(candidatoAnterior))) {
+                    llenarNombre(nombre);
+                }
             }
             candidatoAnterior = nombre;
             if (cui != null && cui.equals(cuiAnterior) && !cuiEditadoAMano
