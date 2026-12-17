@@ -35,7 +35,7 @@ public final class NameParser {
             "ESTADO", "CIVIL", "SOLTERO", "SOLTERA", "CASADO", "CASADA", "TOTAL", "FECHA:",
             "NAMES", "SURNAMES", "GIVEN", "NATIONALITY", "SEX", "DATE", "BIRTH", "PLACE",
             "EXPIRY", "ISSUE", "SIGNATURE", "PERSONA", "REGISTRO", "NACIONAL", "LAS", "PERSONAS",
-            "PRIMER", "SEGUNDO", "MUNICIPALIDAD"
+            "PRIMER", "SEGUNDO", "MUNICIPALIDAD", "CENTROAMERICA", "CODIGO", "UNICO", "PAIS", "NAC"
     };
 
     private static final Set<String> ETIQ_NOMBRE = new HashSet<>(Arrays.asList(
@@ -43,130 +43,137 @@ public final class NameParser {
     private static final Set<String> ETIQ_APELLIDO = new HashSet<>(Arrays.asList(
             "APELLIDO", "APELLIDOS", "SURNAME", "SURNAMES"));
 
-    /** Busca el nombre completo (nombres + apellidos) en el texto leído de un DPI. Devuelve null si no lo encuentra. */
-    public static String fromDpi(List<String> lines) {
-        String nombres = null, apellidos = null, segundo = null, casada = null;
-        int idxNombres = -1;
-        boolean hayEtiquetas = false;
-        // Las etiquetas pueden salir juntas ("NOMBRE", "APELLIDO") y los valores después,
-        // así que se guardan en fila y cada valor se asigna a la primera etiqueta pendiente.
-        ArrayDeque<Character> pendientes = new ArrayDeque<>();
-        int ultimaEtiqueta = -10;
-        for (int i = 0; i < lines.size(); i++) {
-            String raw = lines.get(i);
-            char tipo = tipoEtiqueta(raw);
-            if (tipo != 0) {
-                hayEtiquetas = true;
-                ultimaEtiqueta = i;
-                String v = cleanValue(quitarEtiqueta(raw, tipo));
-                if (v != null) {
-                    if (tipo == 'N' && nombres == null) { nombres = v; idxNombres = i; }
-                    else if (tipo == 'A' && apellidos == null) apellidos = v;
-                    else if (tipo == 'S' && segundo == null) segundo = v;
-                    else if (tipo == 'C' && casada == null) casada = v;
-                } else if (pendientes.isEmpty() || pendientes.peekLast() != tipo) {
-                    // "Nombre" y "Name" en líneas separadas cuentan como una sola etiqueta
-                    pendientes.addLast(tipo);
-                }
+    /**
+     * Lee el frente del DPI y devuelve {nombres, apellidos} (cualquiera puede ser null).
+     * Toma todas las líneas debajo de "NOMBRE" y todas las de debajo de "APELLIDO",
+     * hasta la siguiente etiqueta (NACIONALIDAD, SEXO, FECHA...). Ignora todo lo demás.
+     */
+    public static String[] partesDpi(List<String> lines) {
+        List<String> nom = new ArrayList<>(), ape = new ArrayList<>(), sueltos = new ArrayList<>();
+        char estado = 0;
+        boolean vioNombre = false, vioApellido = false;
+        for (String raw : lines) {
+            char e = etiquetaDpi(raw);
+            if (e == 'N') {
+                estado = 'N'; vioNombre = true;
+                String v = valorNombre(restoTrasEtiqueta(raw));
+                if (v != null) nom.add(v);
                 continue;
             }
-            if (pendientes.isEmpty()) continue;
-            if (i - ultimaEtiqueta > 5) { pendientes.clear(); continue; }
-            String v = cleanValue(raw);
+            if (e == 'A') {
+                // Si no se leyó la etiqueta NOMBRE, los nombres son las líneas sueltas de justo antes
+                if (nom.isEmpty() && !sueltos.isEmpty()) nom.addAll(sueltos);
+                sueltos.clear();
+                estado = 'A'; vioApellido = true;
+                String v = valorNombre(restoTrasEtiqueta(raw));
+                if (v != null) ape.add(v);
+                continue;
+            }
+            if (e == 'X' || CUI.matcher(arreglarDigitos(raw)).find()) {
+                estado = 0;
+                sueltos.clear();
+                continue;
+            }
+            String v = valorNombre(raw);
             if (v == null) continue;
-            char t = pendientes.pollFirst();
-            if (t == 'N' && nombres == null) { nombres = v; idxNombres = i; }
-            else if (t == 'A' && apellidos == null) apellidos = v;
-            else if (t == 'S' && segundo == null) segundo = v;
-            else if (t == 'C' && casada == null) casada = v;
+            if (estado == 'N' && nom.size() < 4) nom.add(v);
+            else if (estado == 'A' && ape.size() < 4) ape.add(v);
+            else if (estado == 0 && sueltos.size() < 6) sueltos.add(v);
         }
-        if (apellidos == null && segundo != null) { apellidos = segundo; segundo = null; }
-        // Si encontró los nombres pero no el apellido, busca la línea en MAYÚSCULAS más cercana a los nombres
-        if (nombres != null && apellidos == null && idxNombres >= 0) {
-            int[] orden = {1, 2, 3, 4, -1, -2, -3, -4};
-            for (int d : orden) {
-                int j = idxNombres + d;
-                if (j < 0 || j >= lines.size()) continue;
-                String raw = lines.get(j);
-                if (tipoEtiqueta(raw) != 0) continue;
-                String v = pareceValorEnMayusculas(raw);
-                if (v == null || v.equalsIgnoreCase(nombres)) continue;
-                apellidos = v;
-                break;
-            }
+        // Sin etiquetas legibles: la primera línea son los nombres y las siguientes los apellidos
+        if (!vioNombre && !vioApellido && sueltos.size() >= 2) {
+            nom.add(sueltos.get(0));
+            ape.addAll(sueltos.subList(1, Math.min(sueltos.size(), 4)));
         }
-        if (nombres != null && apellidos != null) {
-            String completo = nombres + " " + apellidos;
-            if (segundo != null && !apellidos.toUpperCase(Locale.ROOT).contains(segundo.toUpperCase(Locale.ROOT))) {
-                completo += " " + segundo;
-            }
-            if (casada != null) {
-                String c = casada.replaceFirst("(?i)^de\\s+", "");
-                completo += " de " + c;
-            }
-            return titleCase(completo);
-        }
+        return new String[]{
+                nom.isEmpty() ? null : titleCase(String.join(" ", nom)),
+                ape.isEmpty() ? null : titleCase(String.join(" ", ape))
+        };
+    }
+
+    /** Nombre completo leído del DPI (nombres + apellidos), o el del reverso (MRZ). Devuelve null si no lo encuentra. */
+    public static String fromDpi(List<String> lines) {
+        String[] p = partesDpi(lines);
+        if (p[0] != null && p[1] != null) return p[0] + " " + p[1];
         // Reverso del DPI: zona MRZ (sin tildes)
         for (String raw : lines) {
             String l = raw.replace(" ", "").replace('«', '<').toUpperCase(Locale.ROOT);
             if (l.length() < 8 || !l.contains("<<")) continue;
-            if (l.matches(".*\\d.*")) continue; // las líneas con números no son la del nombre
+            if (l.matches(".*\\d.*")) continue;
             Matcher m = MRZ_NAME.matcher(l);
             if (m.matches()) {
                 String ap = m.group(1).replace('<', ' ').trim();
                 String no = m.group(2).replace('<', ' ').trim();
-                if (!ap.isEmpty() && !no.isEmpty()) {
-                    return titleCase(no + " " + ap);
-                }
+                if (!ap.isEmpty() && !no.isEmpty()) return titleCase(no + " " + ap);
             }
         }
-        if (nombres != null) return titleCase(nombres);
-        if (apellidos != null) return null;
-        // Sin etiquetas legibles: toma las dos primeras líneas en MAYÚSCULAS que parecen nombre
-        if (!hayEtiquetas) {
-            List<String> cand = new ArrayList<>();
-            for (String raw : lines) {
-                String v = pareceValorEnMayusculas(raw);
-                if (v == null) continue;
-                cand.add(v);
-                if (cand.size() == 2) break;
-            }
-            if (cand.size() == 2) return titleCase(cand.get(0) + " " + cand.get(1));
-        }
-        return null;
+        return p[0];
     }
 
     /** Línea en MAYÚSCULAS de 1 a 4 palabras que puede ser un nombre o apellido del DPI. */
-    static String pareceValorEnMayusculas(String raw) {
+    static String valorNombre(String raw) {
+        if (raw == null || raw.matches(".*\\d.*")) return null; // fechas, números
         String v = cleanValue(raw);
-        if (v == null || v.length() < 3) return null;
+        if (v == null || v.length() < 2) return null;
         if (!v.equals(v.toUpperCase(Locale.forLanguageTag("es")))) return null;
         if (v.split(" ").length > 4) return null;
         return v;
     }
 
-    /** 'N' = nombres, 'A' = apellido(s) o primer apellido, 'S' = segundo apellido, 'C' = apellido de casada, 0 = no es etiqueta. */
-    static char tipoEtiqueta(String raw) {
+    /** Lo que viene después de la etiqueta en la misma línea ("NOMBRE ELENA" -> "ELENA"). */
+    static String restoTrasEtiqueta(String raw) {
+        String[] partes = raw.trim().split("[\\s/:.,\\-]+");
+        int k = 1;
+        while (k < partes.length) {
+            String p = sinTildes(partes[k]).toUpperCase(Locale.ROOT).replace("(S)", "S").replaceAll("[^A-Z]", "");
+            if (!(p.isEmpty() || ETIQ_NOMBRE.contains(p) || ETIQ_APELLIDO.contains(p))) break;
+            k++;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int j = k; j < partes.length; j++) {
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(partes[j]);
+        }
+        return sb.toString();
+    }
+
+    private static final String[] ETIQ_FIN = {
+            "NACIONALIDAD", "SEXO", "FECHA", "PAIS", "FIRMA", "CODIGO", "LUGAR", "VECINDAD",
+            "ESTADO", "NACIMIENTO", "REPUBLICA", "REGISTRO", "DOCUMENTO", "CENTROAMERICA", "EMISION", "VENCE"
+    };
+
+    /** 'N' = NOMBRE, 'A' = APELLIDO, 'X' = otra etiqueta del DPI (termina la lista), 0 = no es etiqueta. Tolera letras mal leídas. */
+    static char etiquetaDpi(String raw) {
         String u = sinTildes(raw).toUpperCase(Locale.ROOT).replace("(S)", "S");
-        List<String> palabras = new ArrayList<>();
-        for (String w : u.split("[^A-Z0-9]+")) if (!w.isEmpty()) palabras.add(w);
-        if (palabras.isEmpty()) return 0;
-        // La etiqueta puede venir después de "PRIMER", "SEGUNDO", "1ER"...
-        for (int k = 0; k < Math.min(3, palabras.size()); k++) {
-            String w = palabras.get(k);
-            if (ETIQ_NOMBRE.contains(w)) return k == 0 ? 'N' : 0;
-            if (ETIQ_APELLIDO.contains(w)) {
-                if (u.contains("CASAD")) return 'C';
-                if (u.contains("SEGUNDO") || u.matches(".*\\b2\\s*(DO|O)?\\b.*")) return 'S';
-                // Solo cuenta si lo de antes son palabras de orden ("PRIMER")
-                for (int q = 0; q < k; q++) {
-                    String p = palabras.get(q);
-                    if (!(p.equals("PRIMER") || p.equals("PRIMERO") || p.equals("1ER") || p.equals("1") || p.equals("1RO"))) return 0;
-                }
-                return 'A';
-            }
+        String primera = null;
+        for (String w : u.split("[^A-Z]+")) if (!w.isEmpty()) { primera = w; break; }
+        if (primera == null) return 0;
+        if (primera.startsWith("NOMB") || parecida(primera, "NOMBRE") || parecida(primera, "NOMBRES")
+                || primera.equals("NAME") || primera.equals("NAMES")) return 'N';
+        if (primera.startsWith("APEL") || parecida(primera, "APELLIDO") || parecida(primera, "APELLIDOS")
+                || primera.equals("SURNAME") || primera.equals("SURNAMES")) return 'A';
+        for (String f : ETIQ_FIN) {
+            if (primera.equals(f) || (primera.length() >= 4 && f.startsWith(primera)) || parecida(primera, f)) return 'X';
         }
         return 0;
+    }
+
+    /** Igual salvo 1 letra (o 2 en palabras largas): "APELLDO" ≈ "APELLIDO". */
+    static boolean parecida(String a, String b) {
+        if (a.length() < 5) return false;
+        int max = b.length() >= 8 ? 2 : 1;
+        if (Math.abs(a.length() - b.length()) > max) return false;
+        int[] prev = new int[b.length() + 1], cur = new int[b.length() + 1];
+        for (int j = 0; j <= b.length(); j++) prev[j] = j;
+        for (int i = 1; i <= a.length(); i++) {
+            cur[0] = i;
+            for (int j = 1; j <= b.length(); j++) {
+                int c = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                cur[j] = Math.min(Math.min(cur[j - 1] + 1, prev[j] + 1), prev[j - 1] + c);
+            }
+            int[] t = prev; prev = cur; cur = t;
+        }
+        return prev[b.length()] <= max;
     }
 
     /** Quita la etiqueta del inicio de la línea y deja lo que viene después (si hay). */
