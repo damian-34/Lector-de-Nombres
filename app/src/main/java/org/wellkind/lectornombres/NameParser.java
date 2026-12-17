@@ -91,6 +91,83 @@ public final class NameParser {
         };
     }
 
+    /** Una línea leída por la cámara con su posición en la imagen (en píxeles). */
+    public static final class Linea {
+        public final String texto;
+        public final int izq, arriba, alto;
+        public Linea(String texto, int izq, int arriba, int alto) {
+            this.texto = texto; this.izq = izq; this.arriba = arriba; this.alto = alto;
+        }
+    }
+
+    /**
+     * Nombre completo del frente del DPI usando la posición y el tamaño de las letras.
+     * En el DPI los nombres y apellidos van en letra GRANDE, en una columna, y las etiquetas
+     * (NOMBRE, APELLIDOS, NACIONALIDAD, -CUI-) en letra pequeña: la letra pequeña nunca se toma.
+     * Primer grupo de líneas grandes = nombres; segundo grupo = apellidos. Devuelve null si no está seguro.
+     */
+    public static String nombreDpi(List<Linea> pos) {
+        if (pos == null || pos.isEmpty()) return null;
+        List<Linea> cand = new ArrayList<>();
+        for (Linea l : pos) if (l.alto > 0 && valorEstricto(l.texto) != null) cand.add(l);
+        if (cand.size() < 2) return null;
+        // Altura de referencia: la de las letras grandes de nombres y apellidos
+        List<Integer> altos = new ArrayList<>();
+        for (Linea l : cand) altos.add(l.alto);
+        altos.sort(java.util.Collections.reverseOrder());
+        int ref = altos.get(Math.min(2, altos.size() - 1)); // tercera más alta (aguanta un error)
+        List<Linea> grandes = new ArrayList<>();
+        for (Linea l : cand) if (l.alto >= 0.7 * ref) grandes.add(l);
+        if (grandes.size() < 2) return null;
+        // Columna de los nombres: el borde izquierdo más común entre las líneas grandes
+        List<Integer> izqs = new ArrayList<>();
+        for (Linea l : grandes) izqs.add(l.izq);
+        java.util.Collections.sort(izqs);
+        int colX = izqs.get(izqs.size() / 2);
+        double tol = Math.max(1.5 * ref, 8);
+        List<Linea> col = new ArrayList<>();
+        for (Linea l : pos) if (Math.abs(l.izq - colX) <= tol) col.add(l);
+        col.sort((a, b) -> Integer.compare(a.arriba, b.arriba));
+
+        List<List<String>> grupos = new ArrayList<>();
+        List<String> actual = new ArrayList<>();
+        int arribaAnterior = Integer.MIN_VALUE;
+        for (Linea l : col) {
+            String v = l.alto >= 0.7 * ref ? valorEstricto(l.texto) : null;
+            if (v != null) {
+                // Un salto grande entre líneas también separa grupos (por si la etiqueta no se leyó)
+                if (!actual.isEmpty() && l.arriba - arribaAnterior > 2.0 * ref) {
+                    grupos.add(actual); actual = new ArrayList<>();
+                }
+                if (actual.size() < 4) actual.add(v);
+                arribaAnterior = l.arriba;
+                if (grupos.size() >= 2) break;
+                continue;
+            }
+            // Cualquier otra cosa (etiqueta pequeña, GTM, fecha...) cierra el grupo
+            if (!actual.isEmpty()) { grupos.add(actual); actual = new ArrayList<>(); }
+            if (grupos.size() >= 2) break;
+        }
+        if (!actual.isEmpty() && grupos.size() < 2) grupos.add(actual);
+        if (grupos.size() < 2) return null;
+        return titleCase(String.join(" ", grupos.get(0)) + " " + String.join(" ", grupos.get(1)));
+    }
+
+    /** Valor de nombre o apellido, estricto: solo letras en MAYÚSCULAS, cada palabra de 2+ letras con vocal. */
+    static String valorEstricto(String raw) {
+        if (raw == null || raw.matches(".*\\d.*")) return null;
+        String v = cleanValue(raw);
+        if (v == null || v.length() < 3) return null;
+        if (!v.equals(v.toUpperCase(Locale.forLanguageTag("es")))) return null;
+        String[] w = v.split(" ");
+        if (w.length > 4) return null;
+        for (String p : w) {
+            if (p.length() < 2) return null;
+            if (!sinTildes(p).toUpperCase(Locale.ROOT).matches(".*[AEIOUY].*")) return null;
+        }
+        return v;
+    }
+
     /** Nombre completo leído del DPI (nombres + apellidos), o el del reverso (MRZ). Devuelve null si no lo encuentra. */
     public static String fromDpi(List<String> lines) {
         String[] p = partesDpi(lines);
